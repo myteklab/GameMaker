@@ -316,12 +316,18 @@ function generateGameHTML(includeComments = false, pixelScale = 1, bundledSfxDat
     // tile carries the box it was saved with, read from every frame.
     function hitboxCode(tile, isCustom) {
         if (tile.solid === false || !tile.hitbox || tile.hitbox === 'full') return '';
-        if (tile.hitbox === 'fit') {
-            if (!isCustom) return ", hitbox: 'fit'";
-            const r = tile.fitRect;
+        const box = r => {
             if (!r || ![r.x, r.y, r.w, r.h].every(Number.isFinite)) return '';
-            const n = v => +v.toFixed(4);
+            const n = v => +Math.min(Math.max(v, 0), 1).toFixed(4);
             return `, hitbox: { x: ${n(r.x)}, y: ${n(r.y)}, w: ${n(r.w)}, h: ${n(r.h)} }`;
+        };
+        if (tile.hitbox === 'fit') return isCustom ? box(tile.fitRect) : ", hitbox: 'fit'";
+        // a custom box is stored in tileset pixels; the game wants 0-1 of the tile
+        if (tile.hitbox === 'custom' && !isCustom && tile.hitboxRect) {
+            const p = tile.hitboxRect, S = tileSize;
+            const x = Math.min(Math.max(Math.round(+p.x), 0), S - 1), y = Math.min(Math.max(Math.round(+p.y), 0), S - 1);
+            const w = Math.min(Math.max(Math.round(+p.w), 1), S - x), h = Math.min(Math.max(Math.round(+p.h), 1), S - y);
+            return box({ x: x / S, y: y / S, w: w / S, h: h / S });
         }
         return /^(top|bottom|left|right)$/.test(tile.hitbox) ? `, hitbox: '${tile.hitbox}'` : '';
     }

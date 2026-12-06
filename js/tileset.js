@@ -969,19 +969,113 @@ function updateSelectedTileSolid() {
 function syncTileHitboxRow() {
     const row = document.getElementById('tile-hitbox-row');
     const sel = document.getElementById('tile-hitbox-select');
+    const box = document.getElementById('tile-hitbox-custom');
+    const preview = document.getElementById('selected-tile-preview');
     if (!row || !sel) return;
     const t = tiles[selectedTileKey];
     const show = !!t && !isCustomTile(selectedTileKey) && t.solid;
     row.style.display = show ? '' : 'none';
     if (show) sel.value = t.hitbox || 'full';
+    const custom = show && t.hitbox === 'custom';
+    if (box) box.style.display = custom ? '' : 'none';
+    if (custom) {
+        const r = tileCustomHitboxPx(t);
+        for (const k of ['x', 'y', 'w', 'h']) {
+            const el = document.getElementById('tile-hitbox-' + k);
+            el.value = r[k];
+            el.max = k === 'w' || k === 'h' ? tileSize : tileSize - 1;
+        }
+    }
+    if (preview) {
+        preview.classList.toggle('hitbox-drag', show);
+        preview.title = show ? 'Drag a box to set a custom hitbox' : '';
+        bindHitboxDrag(preview);
+    }
 }
 
 function updateSelectedTileHitbox() {
     const t = tiles[selectedTileKey];
     if (!t || isCustomTile(selectedTileKey)) return;
-    t.hitbox = document.getElementById('tile-hitbox-select').value;
+    const v = document.getElementById('tile-hitbox-select').value;
+    if (v === 'custom' && t.hitbox !== 'custom') {
+        // start from the box the tile had, so Custom is a nudge and not a blank
+        const r = tileHitboxRect(t, false) || { x: 0, y: 0, w: 1, h: 1 };
+        t.hitboxRect = {
+            x: Math.round(r.x * tileSize), y: Math.round(r.y * tileSize),
+            w: Math.round(r.w * tileSize), h: Math.round(r.h * tileSize)
+        };
+    }
+    t.hitbox = v;
     markDirty();
+    syncTileHitboxRow();
     drawSelectedTilePreview();
+}
+
+// A custom hitbox is kept in tileset pixels, the numbers the student typed. Clamped on every read
+// because the tile size can change after it was set.
+function tileCustomHitboxPx(t) {
+    const r = t.hitboxRect || {};
+    const n = (v, d) => Number.isFinite(+v) ? Math.round(+v) : d;
+    const x = Math.min(Math.max(n(r.x, 0), 0), tileSize - 1);
+    const y = Math.min(Math.max(n(r.y, 0), 0), tileSize - 1);
+    return {
+        x: x, y: y,
+        w: Math.min(Math.max(n(r.w, tileSize), 1), tileSize - x),
+        h: Math.min(Math.max(n(r.h, tileSize), 1), tileSize - y)
+    };
+}
+
+function updateTileHitboxCustom() {
+    const t = tiles[selectedTileKey];
+    if (!t || isCustomTile(selectedTileKey)) return;
+    const v = k => document.getElementById('tile-hitbox-' + k).value;
+    t.hitbox = 'custom';
+    t.hitboxRect = tileCustomHitboxPx({ hitboxRect: { x: v('x'), y: v('y'), w: v('w'), h: v('h') } });
+    markDirty();
+    syncTileHitboxRow();
+    drawSelectedTilePreview();
+}
+
+// Dragging on the tile picture sets a custom box by whole tileset pixels, corner to corner.
+let hitboxDragBound = false;
+function bindHitboxDrag(canvas) {
+    if (hitboxDragBound) return;
+    hitboxDragBound = true;
+    let start = null;
+    const cellAt = e => {
+        const b = canvas.getBoundingClientRect();
+        const px = Math.floor((e.clientX - b.left) / b.width * tileSize);
+        const py = Math.floor((e.clientY - b.top) / b.height * tileSize);
+        return { x: Math.min(Math.max(px, 0), tileSize - 1), y: Math.min(Math.max(py, 0), tileSize - 1) };
+    };
+    const apply = e => {
+        const t = tiles[selectedTileKey];
+        if (!t) return;
+        const c = cellAt(e);
+        t.hitbox = 'custom';
+        t.hitboxRect = {
+            x: Math.min(start.x, c.x), y: Math.min(start.y, c.y),
+            w: Math.abs(c.x - start.x) + 1, h: Math.abs(c.y - start.y) + 1
+        };
+        syncTileHitboxRow();
+        drawSelectedTilePreview();
+    };
+    canvas.addEventListener('pointerdown', e => {
+        const t = tiles[selectedTileKey];
+        if (!t || isCustomTile(selectedTileKey) || !t.solid) return;
+        e.preventDefault();
+        canvas.setPointerCapture(e.pointerId);
+        start = cellAt(e);
+        apply(e);
+    });
+    canvas.addEventListener('pointermove', e => { if (start) apply(e); });
+    const end = () => {
+        if (!start) return;
+        start = null;
+        markDirty();
+    };
+    canvas.addEventListener('pointerup', end);
+    canvas.addEventListener('pointercancel', end);
 }
 
 // A "fit" hitbox is the box around a tile's visible pixels, in 0-1 units of the tile so it holds
@@ -1035,6 +1129,11 @@ function tileHitboxRect(tile, isCustom) {
     if (!tile || !tile.hitbox || tile.hitbox === 'full') return null;
     let r;
     if (tile.hitbox === 'fit') r = isCustom ? tile.fitRect : tilesetTileFitRect(tile);
+    else if (tile.hitbox === 'custom') {
+        if (isCustom) return null;
+        const p = tileCustomHitboxPx(tile);
+        r = { x: p.x / tileSize, y: p.y / tileSize, w: p.w / tileSize, h: p.h / tileSize };
+    }
     else r = hitboxPresets[tile.hitbox];
     if (!r || (r.x === 0 && r.y === 0 && r.w === 1 && r.h === 1)) return null;
     return r;
