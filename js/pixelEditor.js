@@ -226,12 +226,13 @@ const pixelEditorHelpContent = {
         content: `
             <div class="pixel-help-section">
                 <h4>What is a Hitbox?</h4>
-                <p>The hitbox defines the solid collision area of your tile. By default, the entire tile is solid, but you can adjust this for special cases.</p>
+                <p>The hitbox is the part of your tile that is solid. A new tile fits the pixels you drew, so the player stands on the art and not on the empty part of the square.</p>
             </div>
             <div class="pixel-help-section">
                 <h4>Hitbox Options</h4>
                 <ul>
-                    <li><strong>Full Tile</strong> - The entire tile is solid (default)</li>
+                    <li><strong>Full Tile</strong> - The entire tile is solid, see-through parts too</li>
+                    <li><strong>Fit to Pixels</strong> - A box around everything you drew (new tiles start here)</li>
                     <li><strong>Top Half</strong> - Only the top half blocks collision</li>
                     <li><strong>Bottom Half</strong> - Only the bottom half blocks collision (great for platforms!)</li>
                     <li><strong>Left Half</strong> - Only the left half blocks collision</li>
@@ -530,7 +531,7 @@ function startAnimationPreview() {
             // Draw hitbox overlay during animation preview
             const solidCheckbox = document.getElementById('pixel-editor-solid');
             if (solidCheckbox && solidCheckbox.checked && pixelEditorHitbox && pixelEditorHitbox !== 'full') {
-                const hb = hitboxPresets[pixelEditorHitbox];
+                const hb = pixelEditorHitbox === 'fit' ? framesFitRect([frame]) : hitboxPresets[pixelEditorHitbox];
                 if (hb) {
                     const previewSize = pixelEditorPreview.width;
                     const x = hb.x * previewSize;
@@ -924,13 +925,31 @@ function updateHitboxPreview() {
 }
 
 // Reset hitbox settings to default
-function resetHitboxSettings() {
-    pixelEditorHitbox = 'full';
+// A new tile fits its pixels. A tile saved before 'fit' existed and has no hitbox is the whole
+// tile, so loading one resets to 'full' and its game does not change under it.
+function resetHitboxSettings(value = 'full') {
+    pixelEditorHitbox = value;
 
     const select = document.getElementById('pixel-editor-hitbox');
-    if (select) select.value = 'full';
+    if (select) select.value = value;
 
     updateHitboxVisibility();
+}
+
+// An animated tile's fit covers every frame, so a frame that reaches further still collides.
+function framesFitRect(frames) {
+    let u = null;
+    for (const f of frames) {
+        if (!f) continue;
+        const r = fitRectFromPixels(f.data, f.width, 0, 0, f.width, f.height);
+        if (!r) continue;
+        if (!u) { u = r; continue; }
+        const x1 = Math.max(u.x + u.w, r.x + r.w), y1 = Math.max(u.y + u.h, r.y + r.h);
+        u = { x: Math.min(u.x, r.x), y: Math.min(u.y, r.y) };
+        u.w = x1 - u.x;
+        u.h = y1 - u.y;
+    }
+    return u;
 }
 
 // Load hitbox settings from tile data
@@ -1116,8 +1135,7 @@ function openPixelEditor(editKey = null) {
         // Reset effect settings for new tile
         resetEffectSettings();
 
-        // Reset hitbox settings for new tile
-        resetHitboxSettings();
+        resetHitboxSettings('fit');
     }
 
     // Reset tool
@@ -1346,7 +1364,7 @@ function updatePixelEditorPreview() {
     // Draw hitbox overlay if solid and not full hitbox
     const solidCheckbox = document.getElementById('pixel-editor-solid');
     if (solidCheckbox && solidCheckbox.checked && pixelEditorHitbox && pixelEditorHitbox !== 'full') {
-        const hb = hitboxPresets[pixelEditorHitbox];
+        const hb = pixelEditorHitbox === 'fit' ? framesFitRect([pixelEditorData]) : hitboxPresets[pixelEditorHitbox];
         if (hb) {
             const previewSize = pixelEditorPreview.width;
             const x = hb.x * previewSize;
@@ -2313,6 +2331,8 @@ function saveCustomTile() {
         return;
     }
 
+    const fitRect = hitbox === 'fit' ? framesFitRect(pixelEditorFrames) : null;
+
     // Determine key
     let key;
     if (pixelEditorEditingKey) {
@@ -2346,7 +2366,8 @@ function saveCustomTile() {
             frames: frames,     // All frames
             fps: pixelEditorFps,
             solid: solid,
-            hitbox: hitbox,     // Hitbox preset (full, top, bottom, left, right)
+            hitbox: hitbox,     // full, fit, top, bottom, left, right
+            fitRect: fitRect || undefined,
             name: name,
             animated: true,
             effect: effectType,
@@ -2390,7 +2411,8 @@ function saveCustomTile() {
         customTiles[key] = {
             dataURL: dataURL,
             solid: solid,
-            hitbox: hitbox,     // Hitbox preset (full, top, bottom, left, right)
+            hitbox: hitbox,     // full, fit, top, bottom, left, right
+            fitRect: fitRect || undefined,
             name: name,
             effect: effectType,
             effectIntensity: effectIntensity,

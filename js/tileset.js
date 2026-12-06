@@ -519,7 +519,7 @@ function buildBrushFromTilesetRect(x1, y1, x2, y2) {
             }
             if (!foundKey) {
                 foundKey = getNextTileKey();
-                tiles[foundKey] = { x: px, y: py, solid: true, name: 'Tile ' + foundKey };
+                tiles[foundKey] = { x: px, y: py, solid: true, hitbox: 'fit', name: 'Tile ' + foundKey };
                 added++;
             }
             row += foundKey;
@@ -555,6 +555,7 @@ function addTileFromTileset(x, y) {
         x: x,
         y: y,
         solid: true,
+        hitbox: 'fit',
         name: `Tile ${key}`
     };
 
@@ -768,6 +769,7 @@ function selectTile(key) {
         document.getElementById('tile-key-input').disabled = true; // Can't change custom tile key directly
         document.getElementById('tile-solid-checkbox').checked = customTiles[key].solid !== false;
         populateTileEffectControls(customTiles[key]);
+        syncTileHitboxRow();
         // Render the preview (with motion effect applied if any). Animation
         // loop only runs while an effect is set; static draw otherwise.
         startSelectedTileEffectPreview();
@@ -778,6 +780,7 @@ function selectTile(key) {
         document.getElementById('tile-key-input').disabled = false;
         document.getElementById('tile-solid-checkbox').checked = tiles[key].solid;
         populateTileEffectControls(tiles[key]);
+        syncTileHitboxRow();
         startSelectedTileEffectPreview();
     }
 }
@@ -911,6 +914,14 @@ function drawSelectedTilePreview() {
     ctx.drawImage(img, sx, sy, srcSize, srcSize, 0, 0, SIZE, SIZE);
     ctx.imageSmoothingEnabled = smoothWas;
     if (saved) ctx.restore();
+
+    const hb = tile.solid !== false ? tileHitboxRect(tile, isCustomTile(key)) : null;
+    if (hb) {
+        ctx.strokeStyle = 'rgba(0, 255, 0, 0.9)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(Math.round(hb.x * SIZE) + 0.5, Math.round(hb.y * SIZE) + 0.5,
+            Math.round(hb.w * SIZE) - 1, Math.round(hb.h * SIZE) - 1);
+    }
 }
 
 function updateSelectedTileKey() {
@@ -948,6 +959,85 @@ function updateSelectedTileSolid() {
         tiles[selectedTileKey].solid = isSolid;
         markDirty();
     }
+    syncTileHitboxRow();
+    drawSelectedTilePreview();
+}
+
+// Pixel-editor tiles set their hitbox in the pixel editor, where it can be read from every frame,
+// so the row only shows for a solid tileset tile. A tile saved before hitboxes existed has none,
+// which is the whole tile.
+function syncTileHitboxRow() {
+    const row = document.getElementById('tile-hitbox-row');
+    const sel = document.getElementById('tile-hitbox-select');
+    if (!row || !sel) return;
+    const t = tiles[selectedTileKey];
+    const show = !!t && !isCustomTile(selectedTileKey) && t.solid;
+    row.style.display = show ? '' : 'none';
+    if (show) sel.value = t.hitbox || 'full';
+}
+
+function updateSelectedTileHitbox() {
+    const t = tiles[selectedTileKey];
+    if (!t || isCustomTile(selectedTileKey)) return;
+    t.hitbox = document.getElementById('tile-hitbox-select').value;
+    markDirty();
+    drawSelectedTilePreview();
+}
+
+// A "fit" hitbox is the box around a tile's visible pixels, in 0-1 units of the tile so it holds
+// at any render scale. Pixels under alpha 32 do not count, or a soft shadow under the art would
+// widen it. A tile with no visible pixels gives null and stays fully solid: an invisible solid
+// tile is how students build invisible walls.
+function fitRectFromPixels(data, stride, sx, sy, w, h) {
+    let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+            if (data[((sy + y) * stride + sx + x) * 4 + 3] < 32) continue;
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+        }
+    }
+    if (x1 < 0) return null;
+    return { x: x0 / w, y: y0 / h, w: (x1 - x0 + 1) / w, h: (y1 - y0 + 1) / h };
+}
+
+let tilesetPixelCache = null;
+
+function tilesetTileFitRect(tile) {
+    if (!tilesetImage || !tilesetImage.naturalWidth) return null;
+    if (!tilesetPixelCache || tilesetPixelCache.img !== tilesetImage) {
+        const c = document.createElement('canvas');
+        c.width = tilesetImage.naturalWidth;
+        c.height = tilesetImage.naturalHeight;
+        const g = c.getContext('2d');
+        g.drawImage(tilesetImage, 0, 0);
+        try {
+            tilesetPixelCache = { img: tilesetImage, data: g.getImageData(0, 0, c.width, c.height).data, width: c.width, height: c.height };
+        } catch (e) {
+            return null;
+        }
+    }
+    const w = Math.min(tileSize, tilesetPixelCache.width - tile.x);
+    const h = Math.min(tileSize, tilesetPixelCache.height - tile.y);
+    if (w <= 0 || h <= 0) return null;
+    const r = fitRectFromPixels(tilesetPixelCache.data, tilesetPixelCache.width, tile.x, tile.y, w, h);
+    if (!r || (w === tileSize && h === tileSize)) return r;
+    // a tile cut off by the image edge: the rect is in units of the part that exists
+    return { x: r.x * w / tileSize, y: r.y * h / tileSize, w: r.w * w / tileSize, h: r.h * h / tileSize };
+}
+
+// The solid box of a tile as {x, y, w, h} in 0-1 units, or null when the whole tile is solid.
+// The selected-tile preview outlines it. The game measures a tileset tile's fit itself, with the
+// same alpha cutoff (fitTileHitboxes in gameGenerator.js), so the two agree.
+function tileHitboxRect(tile, isCustom) {
+    if (!tile || !tile.hitbox || tile.hitbox === 'full') return null;
+    let r;
+    if (tile.hitbox === 'fit') r = isCustom ? tile.fitRect : tilesetTileFitRect(tile);
+    else r = hitboxPresets[tile.hitbox];
+    if (!r || (r.x === 0 && r.y === 0 && r.w === 1 && r.h === 1)) return null;
+    return r;
 }
 
 // Populate the motion-effect controls from a tile object (custom or tileset).

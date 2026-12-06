@@ -310,11 +310,27 @@ function generateGameHTML(includeComments = false, pixelScale = 1, bundledSfxDat
     tileTypesCode += '    const tileTypes = {\n';
     tileTypesCode += "        '.': null,  // Empty space - no tile is drawn\n";
 
+    // Share links build the game through preview.html, which loads this file and not tileset.js,
+    // so nothing here may reach for the editor's tileset image. A tileset tile set to 'fit' goes
+    // out as the word and the game measures it from its own copy of the tileset. A pixel-editor
+    // tile carries the box it was saved with, read from every frame.
+    function hitboxCode(tile, isCustom) {
+        if (tile.solid === false || !tile.hitbox || tile.hitbox === 'full') return '';
+        if (tile.hitbox === 'fit') {
+            if (!isCustom) return ", hitbox: 'fit'";
+            const r = tile.fitRect;
+            if (!r || ![r.x, r.y, r.w, r.h].every(Number.isFinite)) return '';
+            const n = v => +v.toFixed(4);
+            return `, hitbox: { x: ${n(r.x)}, y: ${n(r.y)}, w: ${n(r.w)}, h: ${n(r.h)} }`;
+        }
+        return /^(top|bottom|left|right)$/.test(tile.hitbox) ? `, hitbox: '${tile.hitbox}'` : '';
+    }
+
     for (const key in tiles) {
         const tile = tiles[key];
         const row = Math.floor(tile.y / tileSize);
         const col = Math.floor(tile.x / tileSize);
-        tileTypesCode += `        '${escapeKeyForJS(key)}': { row: ${row}, col: ${col}, solid: ${tile.solid} },\n`;
+        tileTypesCode += `        '${escapeKeyForJS(key)}': { row: ${row}, col: ${col}, solid: ${tile.solid}${hitboxCode(tile, false)} },\n`;
     }
 
     // Helper to validate custom tile keys
@@ -368,9 +384,7 @@ function generateGameHTML(includeComments = false, pixelScale = 1, bundledSfxDat
         const customTile = customTiles[key];
         // Custom tiles use 'custom: true' flag and reference customTileImages
         // Animated tiles also include fps and frameCount
-        // Hitbox presets: full, top, bottom, left, right (normalized 0-1 values)
-        const hitbox = customTile.hitbox || 'full';
-        const hitboxData = hitbox !== 'full' ? `, hitbox: '${hitbox}'` : '';
+        const hitboxData = hitboxCode(customTile, true);
         if (customTile.animated && customTile.frames && customTile.frames.length > 1) {
             tileTypesCode += `        '${escapedKey}': { custom: true, solid: ${customTile.solid !== false}${hitboxData}, animated: true, fps: ${customTile.fps || 8}, frameCount: ${customTile.frames.length} },\n`;
         } else {
@@ -1223,6 +1237,43 @@ ${includeComments ? `    // ═════════════════�
     // ═══════════════════════════════════════════════════════════════════════════
 ` : ''}    var tileset = new Image();
     if (TILESET_SRC) tileset.src = TILESET_SRC;
+
+    // A tile with hitbox 'fit' is solid only across the box around its visible pixels. Pixels
+    // under alpha 32 do not count, so a soft shadow does not widen it, and a tile with nothing
+    // visible stays fully solid, since that is how an invisible wall is built. Until the tileset
+    // has loaded, 'fit' matches no preset and the tile is fully solid.
+    function fitTileHitboxes() {
+        var data = null, iw = tileset.naturalWidth, ih = tileset.naturalHeight;
+        try {
+            var c = document.createElement('canvas');
+            c.width = iw;
+            c.height = ih;
+            var g = c.getContext('2d');
+            g.drawImage(tileset, 0, 0);
+            data = g.getImageData(0, 0, iw, ih).data;
+        } catch (e) {}
+        for (var k in tileTypes) {
+            var t = tileTypes[k];
+            if (!t || t.custom || t.hitbox !== 'fit') continue;
+            t.hitbox = null;
+            if (!data) continue;
+            var sx = t.col * TILE_SIZE, sy = t.row * TILE_SIZE;
+            var w = Math.min(TILE_SIZE, iw - sx), h = Math.min(TILE_SIZE, ih - sy);
+            var x0 = w, y0 = h, x1 = -1, y1 = -1;
+            for (var y = 0; y < h; y++) {
+                for (var x = 0; x < w; x++) {
+                    if (data[((sy + y) * iw + sx + x) * 4 + 3] < 32) continue;
+                    if (x < x0) x0 = x;
+                    if (x > x1) x1 = x;
+                    if (y < y0) y0 = y;
+                    if (y > y1) y1 = y;
+                }
+            }
+            if (x1 >= 0) t.hitbox = { x: x0 / TILE_SIZE, y: y0 / TILE_SIZE, w: (x1 - x0 + 1) / TILE_SIZE, h: (y1 - y0 + 1) / TILE_SIZE };
+        }
+    }
+    if (tileset.complete && tileset.naturalWidth) fitTileHitboxes();
+    else tileset.addEventListener('load', fitTileHitboxes);
 
     function loadBackgrounds() {
         for (var i = 0; i < backgroundLayers.length; i++) {
@@ -6145,13 +6196,19 @@ ${includeComments ? `    // ═════════════════�
         right:  { x: 0.5, y: 0,   w: 0.5, h: 1   }
     };
 
+    // A tile's hitbox is a box {x, y, w, h} in 0-1 units of the tile, or the name of a preset
+    // above. No hitbox means the whole tile is solid.
+    function tileHitbox(tile) {
+        if (!tile || !tile.hitbox) return null;
+        return typeof tile.hitbox === 'object' ? tile.hitbox : (hitboxPresets[tile.hitbox] || null);
+    }
+
     function isSolidAt(px, py) {
         var tile = getTileAt(px, py);
         if (!tile || !tile.solid) return false;
 
-        // If tile has a hitbox preset, check if point is within hitbox bounds
-        if (tile.hitbox && hitboxPresets[tile.hitbox]) {
-            var hb = hitboxPresets[tile.hitbox];
+        var hb = tileHitbox(tile);
+        if (hb) {
             var tx = Math.floor(px / RENDER_SIZE);
             var ty = Math.floor(py / RENDER_SIZE);
             // Get position within tile (0 to RENDER_SIZE)
@@ -6177,8 +6234,8 @@ ${includeComments ? `    // ═════════════════�
         var tileTop = ty * RENDER_SIZE;
 
         var tile = getTileAt(px, py);
-        if (tile && tile.hitbox && hitboxPresets[tile.hitbox]) {
-            var hb = hitboxPresets[tile.hitbox];
+        var hb = tileHitbox(tile);
+        if (hb) {
             // Return the top of the hitbox area within the tile
             return tileTop + (hb.y * RENDER_SIZE);
         }
@@ -6194,13 +6251,28 @@ ${includeComments ? `    // ═════════════════�
         var tileTop = ty * RENDER_SIZE;
 
         var tile = getTileAt(px, py);
-        if (tile && tile.hitbox && hitboxPresets[tile.hitbox]) {
-            var hb = hitboxPresets[tile.hitbox];
+        var hb = tileHitbox(tile);
+        if (hb) {
             // Return the bottom of the hitbox area within the tile
             return tileTop + ((hb.y + hb.h) * RENDER_SIZE);
         }
         // Default: bottom of the full tile
         return tileTop + RENDER_SIZE;
+    }
+
+    // A hitbox fitted to the art can leave a tile a few pixels lower than the one beside it.
+    // Walking into that lip would stop the player at a step it can see over, so a ledge up to a
+    // quarter tile high is climbed, when only the feet hit it and the head has room above.
+    function stepUpOnto(edgeX, hb) {
+        if (IS_TOPDOWN || !player.onGround) return false;
+        if (isSolidAt(edgeX, hb.y + 4) || isSolidAt(edgeX, hb.y + hb.height / 2)) return false;
+        var feet = hb.y + hb.height;
+        var rise = feet - getSolidSurfaceY(edgeX, feet - 4);
+        if (rise <= 0 || rise > RENDER_SIZE / 4) return false;
+        var headY = hb.y - rise;
+        if (isSolidAt(hb.x + 4, headY) || isSolidAt(hb.x + hb.width / 2, headY) || isSolidAt(hb.x + hb.width - 4, headY)) return false;
+        player.y -= rise;
+        return true;
     }
 
     // Get the X coordinate of the left edge of the solid area (for right-side wall collision)
@@ -6209,8 +6281,8 @@ ${includeComments ? `    // ═════════════════�
         var tileLeft = tx * RENDER_SIZE;
 
         var tile = getTileAt(px, py);
-        if (tile && tile.hitbox && hitboxPresets[tile.hitbox]) {
-            var hb = hitboxPresets[tile.hitbox];
+        var hb = tileHitbox(tile);
+        if (hb) {
             return tileLeft + (hb.x * RENDER_SIZE);
         }
         return tileLeft;
@@ -6222,8 +6294,8 @@ ${includeComments ? `    // ═════════════════�
         var tileLeft = tx * RENDER_SIZE;
 
         var tile = getTileAt(px, py);
-        if (tile && tile.hitbox && hitboxPresets[tile.hitbox]) {
-            var hb = hitboxPresets[tile.hitbox];
+        var hb = tileHitbox(tile);
+        if (hb) {
             return tileLeft + ((hb.x + hb.w) * RENDER_SIZE);
         }
         return tileLeft + RENDER_SIZE;
@@ -6618,20 +6690,24 @@ ${includeComments ? `        // ────────────────
                 isSolidAt(hb.x + hb.width, hb.y + 4) ||
                 isSolidAt(hb.x + hb.width, hb.y + hb.height / 2) ||
                 isSolidAt(hb.x + hb.width, hb.y + hb.height - 4)) {
-                // Align hitbox right edge with solid wall left edge (accounts for partial hitboxes)
-                var wallLeftX = getSolidWallLeftX(hb.x + hb.width, hb.y + hb.height / 2);
-                player.x = wallLeftX - player.collisionWidth - hitboxOffsetX;
-                player.speedX = 0;
+                if (!stepUpOnto(hb.x + hb.width, hb)) {
+                    // Align hitbox right edge with solid wall left edge (accounts for partial hitboxes)
+                    var wallLeftX = getSolidWallLeftX(hb.x + hb.width, hb.y + hb.height / 2);
+                    player.x = wallLeftX - player.collisionWidth - hitboxOffsetX;
+                    player.speedX = 0;
+                }
             }
         } else if (player.speedX < 0) {
             if (cornerNudge(hb.x, hb.y, hb.height, 'y') ||
                 isSolidAt(hb.x, hb.y + 4) ||
                 isSolidAt(hb.x, hb.y + hb.height / 2) ||
                 isSolidAt(hb.x, hb.y + hb.height - 4)) {
-                // Align hitbox left edge with solid wall right edge (accounts for partial hitboxes)
-                var wallRightX = getSolidWallRightX(hb.x, hb.y + hb.height / 2);
-                player.x = wallRightX - hitboxOffsetX;
-                player.speedX = 0;
+                if (!stepUpOnto(hb.x, hb)) {
+                    // Align hitbox left edge with solid wall right edge (accounts for partial hitboxes)
+                    var wallRightX = getSolidWallRightX(hb.x, hb.y + hb.height / 2);
+                    player.x = wallRightX - hitboxOffsetX;
+                    player.speedX = 0;
+                }
             }
         }
 

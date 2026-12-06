@@ -663,6 +663,28 @@
             color: var(--text-2);
         }
 
+        .tile-hitbox-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-top: 6px;
+        }
+
+        .tile-hitbox-row label {
+            font-size: 12px;
+            color: var(--text-2);
+        }
+
+        .tile-hitbox-row select {
+            flex: 1;
+            padding: 4px 6px;
+            background: var(--bg-2);
+            border: 1px solid var(--line);
+            border-radius: 3px;
+            color: #fff;
+            font-size: 11px;
+        }
+
         /* Tiles Container (wraps both tile palette and custom tiles) */
         #tiles-container {
             flex: 1;

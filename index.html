@@ -918,6 +918,17 @@
                 <input type="checkbox" id="tile-solid-checkbox" onchange="updateSelectedTileSolid()">
                 <label for="tile-solid-checkbox">Solid (player can stand on it)</label>
             </div>
+            <div id="tile-hitbox-row" class="tile-hitbox-row">
+                <label for="tile-hitbox-select">Hitbox</label>
+                <select id="tile-hitbox-select" onchange="updateSelectedTileHitbox()" title="Which part of the tile is solid">
+                    <option value="fit">Fit to pixels</option>
+                    <option value="full">Full tile</option>
+                    <option value="top">Top half</option>
+                    <option value="bottom">Bottom half</option>
+                    <option value="left">Left half</option>
+                    <option value="right">Right half</option>
+                </select>
+            </div>
             <!-- Motion effect (sway/pulse/bounce/etc.) -->
             <div style="margin-top: 10px; padding-top: 10px; border-top: 1px solid #2d3748;">
                 <label style="font-size: 11px; color: var(--text-2); display: block; margin-bottom: 4px;">Motion effect</label>
@@ -3984,6 +3995,7 @@
             <div id="pixel-editor-hitbox-container" style="display: flex; align-items: center; gap: 5px;">
                 <select id="pixel-editor-hitbox" onchange="updateHitboxPreview()" style="padding: 4px 6px; font-size: 11px; background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.15); border-radius: 4px; color: var(--text);">
                     <option value="full">Full Tile</option>
+                    <option value="fit">Fit to Pixels</option>
                     <option value="top">Top Half</option>
                     <option value="bottom">Bottom Half</option>
                     <option value="left">Left Half</option>

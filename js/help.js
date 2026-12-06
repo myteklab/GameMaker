@@ -149,6 +149,9 @@ const helpContent = {
                 <li><strong>Non-solid tiles</strong> - Decorative only (background details, clouds, grass tufts)</li>
             </ul>
 
+            <h4>Hitbox</h4>
+            <p>A solid tile has a <strong>Hitbox</strong> choice under Solid. <strong>Fit to pixels</strong> makes only the drawn part solid, so a roof edge that fills half its square holds the player on the roof and not on the empty half. New tiles start on Fit to pixels. <strong>Full tile</strong> makes the whole square solid, see-through parts too. The green box on the tile preview shows the solid part. Press <strong>H</strong> while play testing to see the player's hitbox.</p>
+
             <h4>Game Design Tip</h4>
             <p><strong>Readable levels</strong> are crucial! Players should instantly recognize what they can stand on vs. what's decoration. Use distinct visual styles for solid and non-solid tiles.</p>
 
